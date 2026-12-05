@@ -1,6 +1,3 @@
-/*jslint devel: true, bitwise: true, regexp: true, browser: true, confusion: true, unparam: true, eqeq: true, white: true, nomen: true, plusplus: true, maxerr: 50, indent: 4 */
-/*globals jQuery */
-
 /*!
  * Tristate v1.2.1
  *
@@ -15,214 +12,158 @@
  * val() overwrite
  */
 
-;(function($, undefined) {   
-	'use strict';
-	
-	var pluginName = 'tristate',
-		defaults = {
-			'change':			undefined,
-			'checked':			undefined,
-			'indeterminate':	undefined,
-			'init':				undefined,
-			'reverse':			false,
-			'state':			undefined,
-			'unchecked':		undefined,
-			'value':			undefined	// one-way only!
-		},
-		valFunction	= $.fn.val;
+(function (root) {
+    'use strict';
 
-    function Plugin(element, options) {
-        if($(element).is(':checkbox')) {        
-            this.element = $(element);
-            this.settings = $.extend( {}, defaults, options );
-            this._create();
+    var instances = new WeakMap();
+    var installed = new WeakSet();
+    var states = [false, true, null];
+
+    function init(element, options, $) {
+        if (instances.has(element)) {
+            return instances.get(element);
         }
+
+        var settings = Object.assign({}, options);
+        var names = ['unchecked', 'checked', 'indeterminate'];
+        names.forEach(function (name) {
+            settings[name] = element.getAttribute(name + 'value') || settings[name];
+        });
+        var state = settings.state;
+        if (state === undefined) {
+            state = element.indeterminate || element.hasAttribute('indeterminate') ? null : element.checked;
+        }
+
+        function parse(value) {
+            var index = [1, 0, 2].find(function (index) { return settings[names[index]] === value; });
+            return states[index];
+        }
+
+        function getValue(name) {
+            var value = element.getAttribute('value');
+            return settings[name] === undefined ? (value === null ? undefined : value) : settings[name];
+        }
+
+        function refresh(callback) {
+            if (state === null) element.setAttribute('indeterminate', 'indeterminate');
+            else element.removeAttribute('indeterminate');
+            element.indeterminate = state === null;
+            if (state === true) element.setAttribute('checked', 'checked');
+            else element.removeAttribute('checked');
+            element.checked = state === true;
+            if ($) {
+                $(element).data('vanderlee.tristate', api.value());
+            }
+            if (typeof callback === 'function') {
+                callback.call($ ? $(element) : element, state, api.value());
+            }
+        }
+
+        var api = {
+            state: function (value) {
+                if (value === undefined) {
+                    return state;
+                }
+                if (states.includes(value)) {
+                    state = value;
+                    refresh(settings.change);
+                }
+                return api;
+            },
+            value: function (value) {
+                if (value === undefined) {
+                    return getValue(names[states.indexOf(state)]);
+                }
+                var next = parse(value);
+                if (next !== undefined) {
+                    api.state(next);
+                }
+            },
+            getChecked: function () { return getValue('checked'); },
+            getUnchecked: function () { return getValue('unchecked'); },
+            getIndeterminate: function () { return getValue('indeterminate'); }
+        };
+
+        if (settings.value !== undefined) {
+            var initial = parse(settings.value);
+            if (initial !== undefined) {
+                state = initial;
+            }
+        }
+        function change(event) {
+            if ($ && (event.isTrigger || !Object.prototype.hasOwnProperty.call(event, 'which'))) {
+                event.preventDefault();
+            }
+            var step = settings.reverse ? 2 : 1;
+            var index = states.indexOf(state);
+            api.state(index < 0 ? (settings.reverse ? true : false) : states[(index + step) % 3]);
+        }
+        if ($) {
+            $(element).bind('change', change);
+        } else {
+            element.addEventListener('change', change);
+        }
+        instances.set(element, api);
+        refresh(settings.init);
+        return api;
     }
 
-    $.extend(Plugin.prototype, {
-		_create: function() {					
-			var that = this,
-				state;
+    function tristate(element, options) {
+        if (!element || element.tagName !== 'INPUT' || element.type !== 'checkbox') {
+            throw new TypeError('tristate requires a checkbox input');
+        }
+        return init(element, options);
+    }
 
-			this.element.change(function(e) {
-				that._change.call(that, e);
-			});
+    tristate.install = function ($) {
+        if (installed.has($)) {
+            return;
+        }
+        installed.add($);
+        var pluginName = 'tristate';
+        var valFunction = $.fn.val;
+        var dataKey = 'vanderlee.' + pluginName;
+        var pluginKey = 'plugin.' + dataKey;
 
-			// IE and legacy Edge clear the native indeterminate property before
-			// dispatching change. Re-emit change when leaving that state so both
-			// the plugin and application listeners observe the transition.
-			if (/(Trident|Edge)\//.test(window.navigator.userAgent)) {
-				this.element.click(function() {
-					if (!this.indeterminate && $(this).attr('indeterminate')) {
-						$(this).trigger('change');
-					}
-				});
-			}
+        $.fn.tristate = function (options, value) {
+            var result = this;
+            this.each(function () {
+                if (this.tagName !== 'INPUT' || this.type !== 'checkbox') return;
+                var api = $.data(this, pluginKey);
+                if (!api) {
+                    $.data(this, pluginKey, init(this, options, $));
+                } else if (typeof options === 'string') {
+                    if (value === undefined) {
+                        result = api[options]();
+                        return false;
+                    }
+                    api[options](value);
+                }
+            });
+            return result;
+        };
 
-			this.settings.checked		= this.element.attr('checkedvalue')		  || this.settings.checked;
-			this.settings.unchecked		= this.element.attr('uncheckedvalue')	  || this.settings.unchecked;
-			this.settings.indeterminate	= this.element.attr('indeterminatevalue') || this.settings.indeterminate;
+        $.fn.val = function (value) {
+            var data = this.data(dataKey);
+            if (data === undefined) return valFunction.apply(this, arguments);
+            if (value === undefined) return data;
+            return this.data(dataKey, value);
+        };
 
-			// Initially, set state based on option state or attributes
-			if (typeof this.settings.state === 'undefined') {
-				this.settings.state		= typeof this.element.attr('indeterminate') !== 'undefined'? null : this.element.is(':checked');
-			}
-
-			// If value specified, overwrite with value
-			if (typeof this.settings.value !== 'undefined') {
-				state = this._parseValue(this.settings.value);
-				if (typeof state !== 'undefined') {
-					this.settings.state = state;
-				}
-			}
-
-			this._refresh(this.settings.init);
-
-			return this;
-		},
-
-		_change: function(e) {
-			if (e.isTrigger || !e.hasOwnProperty('which')) {
-				e.preventDefault();
-			}
-			
-			switch (this.settings.state) {
-				case true:  this.settings.state = (this.settings.reverse ? false : null); break;
-				case false: this.settings.state = (this.settings.reverse ? null : true); break;
-				default:    this.settings.state = (this.settings.reverse ? true : false); break;
-			}
-
-			this._refresh(this.settings.change);								
-		},
-		
-		_refresh: function(callback) {
-			var value	= this.value();
-
-			this.element.data("vanderlee." + pluginName, value);
-
-			this.element[this.settings.state === null ? 'attr' : 'removeAttr']('indeterminate', 'indeterminate');
-			this.element.prop('indeterminate', this.settings.state === null);
-			this.element.get(0).indeterminate = this.settings.state === null;
-
-			this.element[this.settings.state === true ? 'attr' : 'removeAttr']('checked', true);
-			this.element.prop('checked', this.settings.state === true);
-
-			if ($.isFunction(callback)) {
-				callback.call(this.element, this.settings.state, this.value());
-			}
-		},
-
-		state: function(value) {
-			if (typeof value === 'undefined') {
-				return this.settings.state;
-			} else if (value === true || value === false || value === null) {
-				this.settings.state = value;
-
-				this._refresh(this.settings.change);
-			}
-			return this;
-		},
-
-		_parseValue: function(value) {
-			if (value === this.settings.checked) {
-				return true;
-			} else if (value === this.settings.unchecked) {
-				return false;
-			} else if (value === this.settings.indeterminate) {
-				return null;
-			}
-		},
-
-		getChecked: function() {
-			return typeof this.settings.checked === 'undefined' ? this.element.attr('value') : this.settings.checked;
-		},
-
-		getUnchecked: function() {
-			return typeof this.settings.unchecked === 'undefined' ? this.element.attr('value') : this.settings.unchecked;
-		},
-
-		getIndeterminate: function() {
-			return typeof this.settings.indeterminate === 'undefined' ? this.element.attr('value') : this.settings.indeterminate;
-		},
-
-		value: function(value) {
-			if (typeof value === 'undefined') {
-				var value;
-				switch (this.settings.state) {
-					case true:
-						value = this.settings.checked;
-						break;
-
-					case false:
-						value = this.settings.unchecked;
-						break;
-
-					case null:
-						value = this.settings.indeterminate;
-						break;
-				}
-				return typeof value === 'undefined'? this.element.attr('value') : value;
-			} else {
-				var state = this._parseValue(value);
-				if (typeof state !== 'undefined') {
-					this.settings.state = state;
-					this._refresh(this.settings.change);
-				}
-			}
-		}		
-	});
-
-	$.fn[pluginName] = function (options, value) {	
-		var result = this;
-		
-		this.each(function() {
-            if (!$.data(this, "plugin.vanderlee." + pluginName)) {
-                $.data(this, "plugin.vanderlee." + pluginName, new Plugin(this, options));
-            } else if (typeof options === 'string') {
-				if (typeof value === 'undefined') {
-					result = $(this).data("plugin.vanderlee." + pluginName)[options]();
-					return false;
-				} else {
-					$(this).data("plugin.vanderlee." + pluginName)[options](value);
-				}
-			}
-        });
-
-		return result;
-	};
-	
-	// Overwrite fn.val
-    $.fn.val = function(value) {
-        var data = this.data("vanderlee." + pluginName);
-        if (typeof data === 'undefined') {
-	        if (typeof value === 'undefined') {
-	            return valFunction.call(this);
-			} else {
-				return valFunction.call(this, value);
-			}
-		} else {
-	        if (typeof value === 'undefined') {
-				return data;
-			} else {
-				this.data("vanderlee." + pluginName, value);
-				return this;
-			}
-		}
+        var filters = $.expr.pseudos || $.expr.filters;
+        filters.tristate = function (element) { return instances.has(element); };
+        filters.indeterminate = function (element) {
+            return instances.has(element) && element.indeterminate;
+        };
+        filters.determinate = function (element) { return !filters.indeterminate(element); };
     };
 
-	// :indeterminate pseudo selector
-    $.expr.filters.indeterminate = function(element) {
-		var $element = $(element);
-		return typeof $element.data("vanderlee." + pluginName) !== 'undefined' && $element.prop('indeterminate');
-    };
-
-	// :determinate pseudo selector
-    $.expr.filters.determinate = function(element) {
-		return !($.expr.filters.indeterminate(element));
-    };
-
-	// :tristate selector
-    $.expr.filters.tristate = function(element) {
-		return typeof $(element).data("vanderlee." + pluginName) !== 'undefined';
-    };
-})(jQuery);
+    if (typeof module === 'object' && module.exports) {
+        module.exports = tristate;
+    } else {
+        root.tristate = tristate;
+    }
+    if (root.jQuery) {
+        tristate.install(root.jQuery);
+    }
+})(typeof window === 'undefined' ? globalThis : window);
