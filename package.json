@@ -26,9 +26,6 @@
 	"publishConfig": {
 		"access": "public"
 	},
-	"dependencies": {
-		"jquery": ">=1.6.2"
-	},
 	"scripts": {
 		"test": "node --harmony ./test/testrunner.js"
 	},

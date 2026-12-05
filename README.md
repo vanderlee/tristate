@@ -2,6 +2,15 @@ jQuery Tristate
 ===============
 Version 1.2.3
 
+## Plain JavaScript
+
+Load `jquery.tristate.js`, then call `const input = tristate(checkbox, options)`.
+Use `input.state()`, `input.state(null)`, and `input.value()` to read or change
+the state and mapped value. The native callbacks receive the checkbox as
+`this`. When jQuery is loaded first, the script also installs the existing
+plugin methods, pseudos and `.val()` integration. Initialize each input
+through one API.
+
 Copyright &copy; 2013-2026 Martijn van der Lee.
 MIT Open Source license applies.
 
@@ -22,7 +31,7 @@ Features
 -	Alternative values can be set using `checkedvalue`, `uncheckedvalue` and
 	`indeterminatevalue` attributes or options.
 -	HTML attributes modified by the plugin.
--	Should support every major browser, including IE6.
+-	Requires a modern browser for both native and jQuery usage.
 -	Configurable order of states via `reverse` option.
 
 Changelog
